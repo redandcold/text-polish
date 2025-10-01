@@ -17,7 +17,7 @@ timeout /t 5 /nobreak > nul
 
 echo.
 echo [2/3] Starting FastAPI backend...
-start "FastAPI Backend" cmd /k "cd backend && python -m uvicorn app.main:app --reload"
+start "FastAPI Backend" cmd /k "text_polish\Scripts\activate && cd backend && python -m uvicorn app.main:app --reload"
 
 echo Success: Backend starting at http://localhost:8000
 timeout /t 3 /nobreak > nul

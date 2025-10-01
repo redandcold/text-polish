@@ -1,4 +1,4 @@
-import PyPDF2
+from pypdf import PdfReader
 import docx
 from typing import List, Dict, Any
 import io
@@ -12,12 +12,12 @@ class DocumentProcessor:
     def extract_text_from_pdf(self, file_content: bytes) -> str:
         try:
             pdf_file = io.BytesIO(file_content)
-            pdf_reader = PyPDF2.PdfReader(pdf_file)
-            
+            pdf_reader = PdfReader(pdf_file)
+
             text = ""
             for page in pdf_reader.pages:
                 text += page.extract_text() + "\n"
-            
+
             return text.strip()
         except Exception as e:
             print(f"❌ Error extracting PDF: {e}")
