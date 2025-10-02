@@ -26,6 +26,8 @@ app.add_middleware(
 class EssayRequest(BaseModel):
     content: str
     essay_type: str  # "academic", "free_form", "literary"
+    model: Optional[str] = "claude"  # "claude" or "gpt"
+    use_rag: Optional[bool] = True  # Enable/disable RAG
     
 class EssayResponse(BaseModel):
     original_content: str
@@ -41,20 +43,83 @@ async def root():
 async def health_check():
     return {"status": "healthy"}
 
+class UploadDocumentRequest(BaseModel):
+    essay_type: str  # "academic", "free_form", "literary"
+    title: str
+    category: Optional[str] = None
+    subject: Optional[str] = None
+    style: Optional[str] = None
+    tone: Optional[str] = None
+    genre: Optional[str] = None
+    technique: Optional[str] = None
+
 @app.post("/upload-document")
-async def upload_document(file: UploadFile = File(...)):
+async def upload_document(
+    file: UploadFile = File(...),
+    essay_type: str = "academic",
+    title: str = "",
+    category: str = "",
+    subject: str = "",
+    style: str = "",
+    tone: str = "",
+    genre: str = "",
+    technique: str = ""
+):
     try:
         file_content = await file.read()
         result = document_processor.process_file(file.filename, file_content)
-        
+
         if not result["success"]:
             raise HTTPException(status_code=400, detail=result["error"])
-        
+
+        # Determine collection name
+        class_name_map = {
+            "academic": "AcademicEssay",
+            "free_form": "FreeformWriting",
+            "literary": "LiteraryWriting"
+        }
+        class_name = class_name_map.get(essay_type, "AcademicEssay")
+
+        # Prepare metadata based on essay type
+        metadata = {}
+        if essay_type == "academic":
+            metadata = {
+                "category": category or "general",
+                "subject": subject or "general"
+            }
+        elif essay_type == "free_form":
+            metadata = {
+                "style": style or "personal",
+                "tone": tone or "casual"
+            }
+        elif essay_type == "literary":
+            metadata = {
+                "genre": genre or "prose",
+                "technique": technique or "narrative"
+            }
+
+        # Prepare documents for vector store
+        doc_title = title or file.filename
+        documents = document_processor.prepare_for_vectorstore(
+            result["text"],
+            title=doc_title,
+            metadata=metadata
+        )
+
+        # Add to vector store
+        added_count = 0
+        for doc in documents:
+            if weaviate_client.add_document(class_name, doc):
+                added_count += 1
+
         return {
             "filename": file.filename,
-            "status": "processed",
+            "status": "processed and stored",
+            "essay_type": essay_type,
+            "collection": class_name,
             "text_length": len(result["text"]),
-            "word_count": result.get("word_count", 0)
+            "word_count": result.get("word_count", 0),
+            "chunks_stored": added_count
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"File processing failed: {str(e)}")
@@ -62,21 +127,25 @@ async def upload_document(file: UploadFile = File(...)):
 @app.post("/edit-essay", response_model=EssayResponse)
 async def edit_essay(request: EssayRequest):
     try:
-        # 장르별 벡터 스토어에서 관련 문서 검색
-        class_name_map = {
-            "academic": "AcademicEssay",
-            "free_form": "FreeformWriting", 
-            "literary": "LiteraryWriting"
-        }
-        
-        class_name = class_name_map.get(request.essay_type, "AcademicEssay")
-        context_docs = weaviate_client.search_similar(class_name, request.content[:500])
-        
+        # RAG 사용 여부에 따라 문서 검색
+        context_docs = []
+        if request.use_rag:
+            class_name_map = {
+                "academic": "AcademicEssay",
+                "free_form": "FreeformWriting",
+                "literary": "LiteraryWriting"
+            }
+
+            class_name = class_name_map.get(request.essay_type, "AcademicEssay")
+            context_docs = weaviate_client.search_similar(class_name, request.content[:500])
+
         # LLM을 통한 에세이 첨삭
+        use_claude = request.model == "claude"
         result = await llm_service.edit_essay(
-            request.content, 
-            request.essay_type, 
-            context_docs
+            request.content,
+            request.essay_type,
+            context_docs,
+            use_claude=use_claude
         )
         
         if not result["success"]:
@@ -85,11 +154,15 @@ async def edit_essay(request: EssayRequest):
         # 응답 파싱 (간단 구현)
         response_text = result["response"]
         
+        # Prepare feedback message
+        rag_status = f"with {result['context_used']} reference documents" if request.use_rag else "without RAG (LLM only)"
+        feedback_msg = f"Processed using {result['llm_used']} {rag_status}"
+
         return EssayResponse(
             original_content=request.content,
             edited_content=response_text,
             suggestions=["AI-generated suggestions based on analysis"],
-            feedback=f"Processed using {result['llm_used']} with {result['context_used']} reference documents"
+            feedback=feedback_msg
         )
         
     except Exception as e:
@@ -104,6 +177,28 @@ async def get_essay_types():
             {"id": "literary", "name": "Literary Writing", "description": "Creative writing including poetry and prose"}
         ]
     }
+
+@app.get("/available-models")
+async def get_available_models():
+    models = []
+
+    if llm_service.openai_client:
+        models.append({
+            "id": "gpt",
+            "name": "GPT (OpenAI)",
+            "description": "ChatGPT model for essay editing",
+            "available": True
+        })
+
+    if llm_service.anthropic_client:
+        models.append({
+            "id": "claude",
+            "name": "Claude (Anthropic)",
+            "description": "Claude model for essay editing",
+            "available": True
+        })
+
+    return {"models": models}
 
 if __name__ == "__main__":
     import uvicorn

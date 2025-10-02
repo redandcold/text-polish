@@ -1,27 +1,40 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { editEssay, getEssayTypes, EssayType, EssayResponse } from '@/lib/api';
+import { editEssay, getEssayTypes, getAvailableModels, EssayType, Model, EssayResponse } from '@/lib/api';
+import DocumentUpload from '@/components/DocumentUpload';
 
 export default function Home() {
   const [essayTypes, setEssayTypes] = useState<EssayType[]>([]);
+  const [models, setModels] = useState<Model[]>([]);
   const [selectedType, setSelectedType] = useState<string>('academic');
+  const [selectedModel, setSelectedModel] = useState<string>('claude');
+  const [useRAG, setUseRAG] = useState<boolean>(true);
   const [essayContent, setEssayContent] = useState<string>('');
   const [loading, setLoading] = useState<boolean>(false);
   const [result, setResult] = useState<EssayResponse | null>(null);
   const [error, setError] = useState<string>('');
 
-  // Load essay types on mount
+  // Load essay types and models on mount
   useEffect(() => {
-    const loadEssayTypes = async () => {
+    const loadData = async () => {
       try {
-        const data = await getEssayTypes();
-        setEssayTypes(data.types);
+        const [typesData, modelsData] = await Promise.all([
+          getEssayTypes(),
+          getAvailableModels()
+        ]);
+        setEssayTypes(typesData.types);
+        setModels(modelsData.models);
+
+        // Set default model to first available
+        if (modelsData.models.length > 0) {
+          setSelectedModel(modelsData.models[0].id);
+        }
       } catch (err) {
-        console.error('Failed to load essay types:', err);
+        console.error('Failed to load data:', err);
       }
     };
-    loadEssayTypes();
+    loadData();
   }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -40,6 +53,8 @@ export default function Home() {
       const response = await editEssay({
         content: essayContent,
         essay_type: selectedType,
+        model: selectedModel,
+        use_rag: useRAG,
       });
       setResult(response);
     } catch (err: any) {
@@ -61,7 +76,7 @@ export default function Home() {
         {/* Header */}
         <header className="text-center mb-12">
           <h1 className="text-5xl font-bold text-gray-900 mb-4">
-            ✍️ AI 에세이 첨삭
+            ✍️ LLM 에세이 첨삭
           </h1>
           <p className="text-lg text-gray-600">
             RAG 기반 맞춤형 글쓰기 피드백 시스템
@@ -72,6 +87,55 @@ export default function Home() {
         {!result ? (
           <div className="bg-white rounded-2xl shadow-xl p-8">
             <form onSubmit={handleSubmit}>
+              {/* Model Selection */}
+              <div className="mb-6">
+                <label className="block text-sm font-semibold text-gray-700 mb-3">
+                  AI 모델 선택
+                </label>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {models.map((model) => (
+                    <button
+                      key={model.id}
+                      type="button"
+                      onClick={() => setSelectedModel(model.id)}
+                      className={`p-4 rounded-lg border-2 transition-all ${
+                        selectedModel === model.id
+                          ? 'border-purple-600 bg-purple-50'
+                          : 'border-gray-200 hover:border-purple-300'
+                      }`}
+                    >
+                      <div className="font-semibold text-gray-900">{model.name}</div>
+                      <div className="text-sm text-gray-600 mt-1">{model.description}</div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* RAG Toggle */}
+              <div className="mb-6">
+                <div className="flex items-center justify-between p-4 bg-gray-50 rounded-lg border-2 border-gray-200">
+                  <div>
+                    <div className="font-semibold text-gray-900">RAG 기능 사용</div>
+                    <div className="text-sm text-gray-600 mt-1">
+                      벡터 스토어의 참고 문서를 활용하여 첨삭 (OFF: LLM만 사용)
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setUseRAG(!useRAG)}
+                    className={`relative inline-flex h-8 w-14 items-center rounded-full transition-colors ${
+                      useRAG ? 'bg-green-600' : 'bg-gray-300'
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-6 w-6 transform rounded-full bg-white transition-transform ${
+                        useRAG ? 'translate-x-7' : 'translate-x-1'
+                      }`}
+                    />
+                  </button>
+                </div>
+              </div>
+
               {/* Essay Type Selection */}
               <div className="mb-6">
                 <label className="block text-sm font-semibold text-gray-700 mb-3">
@@ -188,6 +252,9 @@ export default function Home() {
           </div>
         )}
       </div>
+
+      {/* Document Upload Modal */}
+      <DocumentUpload essayTypes={essayTypes} />
     </div>
   );
 }
